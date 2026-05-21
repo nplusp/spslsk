@@ -128,35 +128,73 @@ class SlskdClient:
         except Exception:
             return []
 
+    # Grace period after POSTing an enqueue request. If the file has not
+    # appeared in /transfers/downloads/{user} at all within this window, we
+    # assume the remote peer silently rejected the enqueue (slskd logs this
+    # as "Successfully enqueued 0 files" but returns 200 on the POST).
+    _ENQUEUE_GRACE_SEC = 15
+    _DOWNLOAD_POLL_INTERVAL_SEC = 5
+    _DOWNLOAD_MAX_POLLS = 120  # 120 * 5s = 10 min hard ceiling
+
+    async def _find_download_state(
+        self, username: str, filename: str
+    ) -> str | None:
+        """Return slskd's state string for `filename` in the user's download
+        list, or None if the file is not present at all.
+
+        None is meaningful: it signals "peer has not accepted the enqueue yet
+        (or ever)", which is distinct from "present but still transferring".
+        """
+        try:
+            downloads = await self._get(f"/transfers/downloads/{username}")
+        except Exception:
+            return None
+        if not isinstance(downloads, dict):
+            return None
+        for d in downloads.get("directories", []):
+            for f in d.get("files", []):
+                fname = f.get("filename", "").split("\\")[-1]
+                if fname == filename:
+                    return f.get("state", "")
+        return None
+
     async def download_file(self, username: str, file_info: dict) -> dict:
-        """Enqueue a file for download and wait for completion."""
+        """Enqueue a file for download and wait for completion.
+
+        Detects silent peer rejection: if the file never shows up in the
+        user's download list within _ENQUEUE_GRACE_SEC, raises so the caller
+        can try the next candidate instead of blocking for 10 minutes on a
+        download that will never start.
+        """
         result = await self._post(
             f"/transfers/downloads/{username}",
             json=[file_info],
         )
 
-        # Wait for the download to actually complete (poll transfers)
         filename = file_info.get("filename", "").split("\\")[-1]
-        for _ in range(120):  # Max 10 minutes (120 * 5s)
-            await asyncio.sleep(5)
-            try:
-                downloads = await self._get(f"/transfers/downloads/{username}")
-                if isinstance(downloads, dict):
-                    dirs = downloads.get("directories", [])
-                    for d in dirs:
-                        for f in d.get("files", []):
-                            fname = f.get("filename", "").split("\\")[-1]
-                            if fname == filename:
-                                state = f.get("state", "")
-                                # Completed states in slskd
-                                if "Completed" in state and "Succeeded" in state:
-                                    return result
-                                if "Errored" in state or "Cancelled" in state or "Rejected" in state:
-                                    raise RuntimeError(f"Download failed: {state}")
-            except RuntimeError:
-                raise
-            except Exception:
+        seen_in_queue = False  # flips True the first time state is not None
+
+        for i in range(self._DOWNLOAD_MAX_POLLS):
+            await asyncio.sleep(self._DOWNLOAD_POLL_INTERVAL_SEC)
+            elapsed = (i + 1) * self._DOWNLOAD_POLL_INTERVAL_SEC
+
+            state = await self._find_download_state(username, filename)
+
+            if state is None:
+                # File not in queue. Tolerated until the grace window closes;
+                # after that, treat silence as a silent peer rejection so the
+                # caller can fail over to the next candidate quickly.
+                if not seen_in_queue and elapsed >= self._ENQUEUE_GRACE_SEC:
+                    raise RuntimeError(
+                        f"Peer rejected enqueue (not queued after {elapsed}s)"
+                    )
                 continue
+
+            seen_in_queue = True
+            if "Completed" in state and "Succeeded" in state:
+                return result
+            if "Errored" in state or "Cancelled" in state or "Rejected" in state:
+                raise RuntimeError(f"Download failed: {state}")
 
         return result
 
