@@ -283,8 +283,8 @@ def _clean_query(text: str) -> str:
     """
     # Remove common noise patterns
     noise_patterns = [
-        r"\(?\d{4}\)?\s*",                    # year like (2015) or 2015
-        r"\[?remaster(ed)?\]?",                # [Remastered] or Remastered
+        # [Remastered], "2011 Remaster", "2017 - Remaster", "Remastered 2015"
+        r"(?:(?:19|20)\d{2}[\s\-–]*)?\[?remaster(ed)?\]?(?:\s*(?:19|20)\d{2})?",
         r"\[?deluxe(\s+edition)?\]?",          # Deluxe Edition
         r"\[?bonus\s+track(s)?\]?",            # Bonus Tracks
         r"\[?expanded(\s+edition)?\]?",        # Expanded Edition
@@ -292,6 +292,11 @@ def _clean_query(text: str) -> str:
         r"\(feat\.?\s+[^)]+\)",                # (feat. Someone)
         r"\(ft\.?\s+[^)]+\)",                  # (ft. Someone)
         r"-\s*(long|short|extended|radio)\s*(version|mix|edit)?",  # - Long Version
+        # Years last, once "Remaster" etc. are gone, and only in the two
+        # shapes Spotify uses: "(2015)" and a trailing "- 2011". A bare
+        # \d{4} used to eat digits inside names ("0010X0010" -> "X").
+        r"\(\s*(?:19|20)\d{2}\s*\)",
+        r"\s+(?:[-–]\s*)?(?:19|20)\d{2}\s*$",
     ]
     result = text
     for pattern in noise_patterns:
