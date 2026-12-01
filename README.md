@@ -65,6 +65,7 @@ Open **http://localhost:8000** and paste a Spotify playlist URL.
 - Editable preview: fix ambiguous rows, swap artist ↔ title in bulk, delete what you don't want
 - Strict mode: unparseable rows block the download button until you fix or remove them
 - Automatic quality prioritization (FLAC > WAV > MP3 320 > ...)
+- Choose where music is saved: type a folder or pick it in Finder (**Choose folder…**). Any folder under your home works (`HOST_LIBRARY_DIR` in `.env` narrows it); the choice is remembered. Files outside `./downloads` don't appear in the Files sidebar
 - Skip already-downloaded tracks (dedup works for both Spotify IDs and manual text entries)
 - History sidebar with one-click reload of the original input
 - Always know where files landed: destination path shown before, during, and after a download

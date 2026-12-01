@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from app import destinations
 from app.config import HOST_DOWNLOADS_DIR, HOST_HELPER_URL
 from app.parser import parse_input
 from app.slskd_client import SlskdClient
@@ -14,6 +15,7 @@ from app.downloader import (
     get_session_status,
     stop_session,
     _load_manifest,
+    _manifest_file_exists,
     _sanitize_dirname,
     DOWNLOADS_DIR,
     AUDIO_EXTENSIONS,
@@ -36,6 +38,9 @@ class DownloadRequest(BaseModel):
     tracks: list[dict]
     name: str
     raw_text: str = ""
+    # Absolute HOST folder the list's subfolder goes into, as picked in
+    # Finder or typed. Empty means ./downloads.
+    destination: str = ""
 
 
 class CheckDownloadedRequest(BaseModel):
@@ -82,8 +87,25 @@ async def start_download(req: DownloadRequest):
     """
     ready_tracks = [t for t in req.tracks if t.get("state") == "ready"]
 
-    # Launch download in background. process_playlist signature is unchanged.
-    asyncio.create_task(process_playlist(ready_tracks, req.name))
+    # Validate and create the destination before anything starts: a bad
+    # folder should fail the click, not every track an hour into the queue.
+    target = None
+    if req.destination.strip():
+        try:
+            target = destinations.to_container(
+                req.destination, destinations.configured_roots()
+            )
+        except destinations.DestinationError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot create {req.destination.strip()}: {e.strerror or e}",
+            )
+
+    asyncio.create_task(process_playlist(ready_tracks, req.name, destination=target))
 
     return {"message": "Download started", "total": len(ready_tracks)}
 
@@ -140,6 +162,9 @@ async def downloads_paths():
         "container_downloads": str(DOWNLOADS_DIR),
         "helper_url": HOST_HELPER_URL,
         "is_host_path_known": bool(HOST_DOWNLOADS_DIR),
+        # Root under which the user may pick a destination; empty when no
+        # library is mounted, which the UI reads as "downloads only".
+        "host_library": destinations.HOST_LIBRARY_DIR.rstrip("/"),
     }
 
 
@@ -246,16 +271,11 @@ async def get_manifest():
     Each entry includes 'exists' flag — if file was moved/deleted,
     the track shows as needing re-download.
     """
-    from app.downloader import DOWNLOADS_DIR
     manifest = _load_manifest()
-    verified = {}
-    for track_id, entry in manifest.items():
-        filename = entry.get("filename", "")
-        file_found = any(
-            f.is_file() for f in DOWNLOADS_DIR.rglob(filename)
-        ) if filename else False
-        verified[track_id] = {**entry, "exists": file_found}
-    return verified
+    return {
+        track_id: {**entry, "exists": _manifest_file_exists(entry)}
+        for track_id, entry in manifest.items()
+    }
 
 
 @app.post("/api/check-downloaded")

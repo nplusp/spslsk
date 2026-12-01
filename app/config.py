@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -16,6 +17,13 @@ SLSKD_API_KEY = os.getenv("SLSKD_API_KEY", "")
 # that actually exists on the user's machine. Empty when the backend runs
 # outside compose — the UI falls back to the container path in that case.
 HOST_DOWNLOADS_DIR = os.getenv("HOST_DOWNLOADS_DIR", "")
+
+# Host folder mounted read-write at LIBRARY_DIR so downloads can be saved
+# anywhere under it (start.sh defaults it to $HOME). Empty disables custom
+# destinations: without the host side of the mount, a path picked in Finder
+# cannot be translated into one the container can write to.
+HOST_LIBRARY_DIR = os.getenv("HOST_LIBRARY_DIR", "")
+LIBRARY_DIR = Path(os.getenv("LIBRARY_DIR", "/library"))
 
 # Where the host-side "open in file manager" helper listens. The browser
 # talks to it directly (the container cannot spawn Finder), so this value is

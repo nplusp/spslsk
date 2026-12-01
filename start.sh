@@ -155,6 +155,18 @@ echo "Starting services..."
 # the UI can display and copy a path the user can actually paste into Finder
 # — inside the container it only ever sees /app/downloads.
 export HOST_DOWNLOADS_DIR="$(pwd)/downloads"
+# HOST_LIBRARY_DIR is mounted read-write into the backend so the UI can save
+# into any folder under it (picked in Finder). Defaults to your home folder;
+# set it in .env to narrow that, or to an empty value to allow ./downloads only.
+HOST_LIBRARY_DIR="${HOST_LIBRARY_DIR-$HOME}"
+if [ -n "$HOST_LIBRARY_DIR" ]; then
+    if [ ! -d "$HOST_LIBRARY_DIR" ]; then
+        echo "ERROR: HOST_LIBRARY_DIR=$HOST_LIBRARY_DIR is not a folder."
+        exit 1
+    fi
+    HOST_LIBRARY_DIR="$(cd "$HOST_LIBRARY_DIR" && pwd -P)"
+fi
+export HOST_LIBRARY_DIR
 $COMPOSE up --build -d
 
 echo ""
@@ -179,7 +191,8 @@ trap cleanup EXIT
 if helper_alive; then
     echo "Folder helper already running on :8001 — reusing it."
 elif [ -f "$SCRIPT_DIR/host_helper.py" ]; then
-    python3 "$SCRIPT_DIR/host_helper.py" --downloads "$SCRIPT_DIR/downloads" --port 8001 &
+    python3 "$SCRIPT_DIR/host_helper.py" --downloads "$SCRIPT_DIR/downloads" \
+        --library "$HOST_LIBRARY_DIR" --port 8001 &
     HELPER_PID=$!
     # Give it a moment to bind, then report honestly whether it came up.
     sleep 1
@@ -199,6 +212,7 @@ echo "=== Ready! ==="
 echo "  App:       http://localhost:8000"
 echo "  slskd:     http://localhost:5030 (user: slskd / pass: slskd)"
 echo "  Downloads: $HOST_DOWNLOADS_DIR"
+echo "  Save to:   anywhere under ${HOST_LIBRARY_DIR:-(disabled — ./downloads only)}"
 echo ""
 echo "To stop: Ctrl+C or $COMPOSE down"
 

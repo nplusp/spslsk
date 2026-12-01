@@ -217,3 +217,27 @@ class TestStatusFolderField:
         monkeypatch.setattr(downloader.session, "playlist_name", "")
 
         assert client.get("/api/status").json()["folder"] == ""
+
+
+class TestStatusDestinationField:
+    def test_status_reports_host_path_of_custom_destination(self, monkeypatch, tmp_path):
+        from app import downloader
+
+        library = tmp_path / "library"
+        monkeypatch.setattr("app.destinations.HOST_LIBRARY_DIR", "/Users/me")
+        monkeypatch.setattr("app.destinations.LIBRARY_DIR", library)
+        monkeypatch.setattr(downloader.session, "playlist_name", "Mix: 1")
+        monkeypatch.setattr(downloader.session, "destination", library / "Music")
+
+        data = client.get("/api/status").json()
+
+        assert data["destination"] == "/Users/me/Music/Mix 1"
+
+    def test_status_destination_defaults_to_downloads(self, monkeypatch):
+        from app import downloader
+
+        monkeypatch.setattr("app.destinations.HOST_DOWNLOADS_DIR", "/host/dl")
+        monkeypatch.setattr(downloader.session, "playlist_name", "List")
+        monkeypatch.setattr(downloader.session, "destination", None)
+
+        assert client.get("/api/status").json()["destination"] == "/host/dl/List"
