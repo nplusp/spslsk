@@ -12,3 +12,4 @@ docs/brainstorms/
 docs/ideation/
 plans/
 .pytest_cache/
+host-helper.pid

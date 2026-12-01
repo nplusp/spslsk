@@ -206,7 +206,21 @@ if ! is_slskd_http_ready; then
 fi
 
 echo "Starting backend container (without docker slskd dependency)..."
+export HOST_DOWNLOADS_DIR="${DOWNLOADS_DIR}"
+HOST_LIBRARY_DIR="${HOST_LIBRARY_DIR-$HOME}"
+export HOST_LIBRARY_DIR
 SLSKD_URL="http://host.docker.internal:5030" ${COMPOSE} up -d --build --no-deps backend
+
+# Host helper: "Open folder" and the Finder folder picker. Restarted every
+# run so an old helper without the picker does not linger on :8001.
+HELPER_PID_FILE="${PROJECT_ROOT}/host-helper.pid"
+if [ -f "${HELPER_PID_FILE}" ]; then
+  kill "$(cat "${HELPER_PID_FILE}")" 2>/dev/null || true
+  sleep 0.5
+fi
+nohup python3 "${PROJECT_ROOT}/host_helper.py" --downloads "${DOWNLOADS_DIR}" \
+  --library "${HOST_LIBRARY_DIR}" --port 8001 > "${LOCAL_ROOT}/host-helper.log" 2>&1 &
+echo $! > "${HELPER_PID_FILE}"
 
 echo ""
 echo "=== Ready (local slskd mode) ==="
