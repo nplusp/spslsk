@@ -62,7 +62,7 @@ If your music library is on an external drive and Docker/OrbStack bind mounts fa
 
 This script:
 - downloads the latest macOS `slskd` binary into `./slskd-local/`
-- writes a local `slskd.yml` using your `.env` values (`MUSIC_DIR`, `SLSKD_API_KEY`)
+- writes a local `slskd.yml` using your `.env` values (`MUSIC_DIR` — one folder or several separated by `;`, `SLSKD_API_KEY`)
 - starts `slskd` on `http://localhost:5030`
 - starts only `backend` in Docker and points it to `http://host.docker.internal:5030`
 

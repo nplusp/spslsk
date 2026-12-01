@@ -54,10 +54,14 @@ if [ -z "${MUSIC_DIR:-}" ]; then
   exit 1
 fi
 
-if [ ! -d "${MUSIC_DIR}" ]; then
-  echo "ERROR: MUSIC_DIR does not exist: ${MUSIC_DIR}"
-  exit 1
-fi
+# MUSIC_DIR may list several folders separated by ';' — all are shared.
+IFS=';' read -r -a MUSIC_DIRS <<< "${MUSIC_DIR}"
+for dir in "${MUSIC_DIRS[@]}"; do
+  if [ ! -d "${dir}" ]; then
+    echo "ERROR: MUSIC_DIR entry does not exist: ${dir}"
+    exit 1
+  fi
+done
 
 if [ "${SLSKD_API_KEY:-supersecretapikey123change_me}" = "supersecretapikey123change_me" ]; then
   RANDOM_KEY=$(openssl rand -hex 16 2>/dev/null || head -c 32 /dev/urandom | base64 | tr -d '/+=')
@@ -135,7 +139,10 @@ escape_yaml_double() {
   printf '"%s"' "${value}"
 }
 
-MUSIC_DIR_YAML=$(escape_yaml_double "${MUSIC_DIR}")
+SHARES_YAML=""
+for dir in "${MUSIC_DIRS[@]}"; do
+  SHARES_YAML+="    - $(escape_yaml_double "${dir}")"$'\n'
+done
 DOWNLOADS_DIR_YAML=$(escape_yaml_double "${DOWNLOADS_DIR}")
 INCOMPLETE_DIR_YAML=$(escape_yaml_double "${INCOMPLETE_DIR}")
 API_KEY_YAML=$(escape_yaml_double "${SLSKD_API_KEY}")
@@ -151,8 +158,7 @@ web:
 
 shares:
   directories:
-    - ${MUSIC_DIR_YAML}
-
+${SHARES_YAML}
 directories:
   downloads: ${DOWNLOADS_DIR_YAML}
   incomplete: ${INCOMPLETE_DIR_YAML}
