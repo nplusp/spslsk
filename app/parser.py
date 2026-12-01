@@ -166,8 +166,12 @@ def _mixed_list_name() -> str:
     return f"Mixed list {datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
 
-def parse_input(text: str) -> dict:
+def parse_input(text: str, name_hint: str = "") -> dict:
     """Parse a raw textarea blob into a canonical ParsedInput dict.
+
+    ``name_hint`` (e.g. the name of an attached .txt file) replaces the
+    timestamped "Mixed list" fallback. It never overrides the name of a
+    single playlist or album: Spotify's own name is more specific.
 
     Return shape::
 
@@ -320,13 +324,14 @@ def parse_input(text: str) -> dict:
     # "Single source" = exactly one entry, and it is a successful playlist or album.
     suggested_name: str
     suggested_image: Optional[str] = None
+    fallback_name = name_hint.strip() or _mixed_list_name()
 
     non_skipped = entries
     if len(non_skipped) == 1:
         only = non_skipped[0]
         if only["kind"] == "playlist_url" and only.get("playlist") is not None:
             pl = only["playlist"]
-            suggested_name = pl.get("name") or _mixed_list_name()
+            suggested_name = pl.get("name") or fallback_name
             suggested_image = pl.get("image")
         elif only["kind"] == "album_url" and only.get("album") is not None:
             album = only["album"]
@@ -335,12 +340,12 @@ def parse_input(text: str) -> dict:
             if first_artist and album_name:
                 suggested_name = f"{first_artist} — {album_name}"
             else:
-                suggested_name = album_name or _mixed_list_name()
+                suggested_name = album_name or fallback_name
             suggested_image = album.get("image")
         else:
-            suggested_name = _mixed_list_name()
+            suggested_name = fallback_name
     else:
-        suggested_name = _mixed_list_name()
+        suggested_name = fallback_name
 
     return {
         "tracks": tracks,

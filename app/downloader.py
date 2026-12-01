@@ -56,6 +56,8 @@ class TrackStatus:
 @dataclass
 class DownloadSession:
     playlist_name: str = ""
+    # Folder the list's subfolder is created in; None means DOWNLOADS_DIR.
+    destination: Path | None = None
     tracks: list[TrackStatus] = field(default_factory=list)
     active: bool = False
 
@@ -227,11 +229,34 @@ def _save_manifest(manifest: dict) -> None:
     MANIFEST_FILE.write_text(json.dumps(manifest, indent=2))
 
 
-def _record_download(track_id: str, filename: str, quality: str) -> None:
-    """Record a successful download in the manifest."""
+def _record_download(
+    track_id: str, filename: str, quality: str, path: Path | None = None
+) -> None:
+    """Record a successful download in the manifest.
+
+    ``path`` is where the file ended up. Without it, dedup can only find the
+    file by scanning DOWNLOADS_DIR, which misses anything saved elsewhere.
+    """
     manifest = _load_manifest()
-    manifest[track_id] = {"filename": filename, "quality": quality}
+    entry = {"filename": filename, "quality": quality}
+    if path is not None:
+        entry["path"] = str(path)
+    manifest[track_id] = entry
     _save_manifest(manifest)
+
+
+def _manifest_file_exists(entry: dict) -> bool:
+    """Whether a manifest entry's file is still on disk.
+
+    Entries written before destinations existed carry only a filename and
+    are looked up under DOWNLOADS_DIR, as before.
+    """
+    if entry.get("path"):
+        return Path(entry["path"]).is_file()
+    filename = entry.get("filename", "")
+    if not filename:
+        return False
+    return any(f.is_file() for f in DOWNLOADS_DIR.rglob(filename))
 
 
 def _is_already_downloaded(track_id: str) -> str | None:
@@ -242,10 +267,8 @@ def _is_already_downloaded(track_id: str) -> str | None:
     manifest = _load_manifest()
     entry = manifest.get(track_id)
     if entry:
-        # Verify file still exists on disk
-        for f in DOWNLOADS_DIR.rglob(entry["filename"]):
-            if f.is_file():
-                return entry["filename"]
+        if _manifest_file_exists(entry):
+            return entry["filename"]
         # File gone from disk — remove stale entry
         del manifest[track_id]
         _save_manifest(manifest)
@@ -536,13 +559,15 @@ def _move_to_playlist_folder(
     playlist_name: str,
     artist: str,
     title: str,
+    target_root: Path | None = None,
 ) -> str:
     """Move a downloaded file into a playlist-named subfolder and rename it.
 
     Finds the file anywhere under DOWNLOADS_DIR via rglob(original_filename),
     builds the canonical target name via `_build_target_filename`, moves it
-    to downloads/{playlist_name}/{canonical_name}, and best-effort removes
-    the now-empty source parent directory.
+    to {target_root}/{playlist_name}/{canonical_name} (target_root defaults
+    to DOWNLOADS_DIR), and best-effort removes the now-empty source parent
+    directory.
 
     Returns the filename as it ended up on disk:
       - canonical name on successful rename+move
@@ -553,7 +578,7 @@ def _move_to_playlist_folder(
     the target directory.
     """
     safe_playlist = _sanitize_dirname(playlist_name)
-    target_dir = DOWNLOADS_DIR / safe_playlist
+    target_dir = (target_root or DOWNLOADS_DIR) / safe_playlist
     target_dir.mkdir(parents=True, exist_ok=True)
 
     target_name = _build_target_filename(artist, title, original_filename)
@@ -708,6 +733,7 @@ async def _download_one_track(
     client: SlskdClient,
     track_status: TrackStatus,
     playlist_name: str = "",
+    target_root: Path | None = None,
 ) -> None:
     """Phase 2 of the pipeline — download from a pre-resolved candidate list.
 
@@ -773,18 +799,31 @@ async def _download_one_track(
         # Order matters: the move can rename the file, so update
         # track_status.filename BEFORE recording to the manifest — otherwise
         # _is_already_downloaded on the next run would look for a stale name.
+        final_path = None
         if playlist_name:
             track_status.filename = _move_to_playlist_folder(
                 track_status.filename,
                 playlist_name,
                 track_status.artist,
                 track_status.title,
+                target_root=target_root,
             )
+            # On a conflict or failed move the file stays in downloads/ under
+            # its original name; then there is no known path and dedup falls
+            # back to scanning DOWNLOADS_DIR.
+            moved = (
+                (target_root or DOWNLOADS_DIR)
+                / _sanitize_dirname(playlist_name)
+                / track_status.filename
+            )
+            if moved.is_file():
+                final_path = moved
         if track_status.track_id:
             _record_download(
                 track_status.track_id,
                 track_status.filename,
                 track_status.quality,
+                path=final_path,
             )
     finally:
         # Free the candidates list. For large playlists, holding hundreds
@@ -807,7 +846,9 @@ async def _search_and_download_track(
     await _download_one_track(client, track_status, playlist_name)
 
 
-async def process_playlist(tracks: list[dict], playlist_name: str) -> None:
+async def process_playlist(
+    tracks: list[dict], playlist_name: str, destination: Path | None = None
+) -> None:
     """Search and download all tracks from a playlist via a two-phase pipeline.
 
     Architecture: search and download are decoupled into separate worker
@@ -845,6 +886,7 @@ async def process_playlist(tracks: list[dict], playlist_name: str) -> None:
 
     session = DownloadSession(
         playlist_name=playlist_name,
+        destination=destination,
         tracks=[
             TrackStatus(
                 artist=t["artist"],
@@ -900,7 +942,7 @@ async def process_playlist(tracks: list[dict], playlist_name: str) -> None:
             if not session.active:
                 # Drain remaining items quickly to unblock the search worker
                 continue
-            await _download_one_track(client, track, playlist_name)
+            await _download_one_track(client, track, playlist_name, destination)
 
     # Run search and downloads as concurrent coroutines. asyncio.gather
     # propagates exceptions; we don't expect any to escape because the
@@ -913,6 +955,14 @@ async def process_playlist(tracks: list[dict], playlist_name: str) -> None:
     session.active = False
 
 
+def _session_destination_host_path() -> str:
+    from app.destinations import configured_roots, to_host
+
+    root = session.destination or DOWNLOADS_DIR
+    folder = _sanitize_dirname(session.playlist_name) if session.playlist_name else ""
+    return to_host(root / folder if folder else root, configured_roots()) or ""
+
+
 def get_session_status() -> dict:
     """Return current download session status."""
     total = len(session.tracks)
@@ -922,6 +972,16 @@ def get_session_status() -> dict:
 
     return {
         "playlist_name": session.playlist_name,
+        # On-disk directory name. The display name the user typed and the
+        # directory it lands in are NOT the same string — _sanitize_dirname
+        # strips <>:"/\|?*[] and collapses whitespace. The UI needs the
+        # sanitized form to show a real path and to ask the host helper to
+        # open the right folder, so we surface it explicitly rather than
+        # letting each consumer re-derive (and diverge from) it.
+        "folder": _sanitize_dirname(session.playlist_name) if session.playlist_name else "",
+        # Host path of the folder this session writes into, for the banner
+        # and "Open folder". Empty when the host side of the mount is unknown.
+        "destination": _session_destination_host_path(),
         "active": session.active,
         "total": total,
         "completed": completed,
