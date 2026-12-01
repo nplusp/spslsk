@@ -4,7 +4,7 @@ Download tracks from Spotify URLs or plain text lists via Soulseek. Automaticall
 
 ## How it works
 
-Paste any mix of Spotify URLs (playlist / album / track) and plain text `Artist - Title` lines → app resolves them into one track list → preview lets you edit / delete / add rows → searches Soulseek for each → downloads in best quality → organized in `./downloads/{list name}/`.
+Paste any mix of Spotify URLs (playlist / album / track) and plain text `Artist - Title` lines — or attach a `.txt` file with them → app resolves them into one track list → preview lets you edit / delete / add rows → searches Soulseek for each → downloads in best quality → organized in `./downloads/{list name}/`.
 
 ## Quick Start
 
@@ -61,6 +61,7 @@ Open **http://localhost:8000** and paste a Spotify playlist URL.
 ## Features
 
 - Unified input: paste Spotify playlist, album, or track URLs, plain text lines, or any mix
+- Attach `.txt` tracklists (button or drag-and-drop onto the input): one `Artist - Title` per line, UTF-8, up to 2 MB per file. The list is named after the file unless it is a single Spotify playlist/album
 - Editable preview: fix ambiguous rows, swap artist ↔ title in bulk, delete what you don't want
 - Strict mode: unparseable rows block the download button until you fix or remove them
 - Automatic quality prioritization (FLAC > WAV > MP3 320 > ...)

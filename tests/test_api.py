@@ -53,7 +53,7 @@ class TestParseInputEndpoint:
         assert "raw_text" in data
         assert len(data["tracks"]) == 1
         assert data["tracks"][0]["artist"] == "Radiohead"
-        mock_parse.assert_called_once_with("Radiohead - Creep")
+        mock_parse.assert_called_once_with("Radiohead - Creep", name_hint="")
 
     @patch("app.main.parse_input")
     def test_empty_text_is_not_an_error(self, mock_parse):
@@ -66,6 +66,20 @@ class TestParseInputEndpoint:
         resp = client.post("/api/parse-input", json={"text": ""})
         assert resp.status_code == 200
         assert resp.json()["tracks"] == []
+
+    @patch("app.main.parse_input")
+    def test_name_hint_forwarded_to_parser(self, mock_parse):
+        mock_parse.return_value = {
+            "tracks": [],
+            "suggested_name": "my file",
+            "suggested_image": None,
+            "raw_text": "",
+        }
+        resp = client.post(
+            "/api/parse-input", json={"text": "A - B", "name_hint": "my file"}
+        )
+        assert resp.status_code == 200
+        mock_parse.assert_called_once_with("A - B", name_hint="my file")
 
     def test_missing_text_field_is_rejected(self):
         resp = client.post("/api/parse-input", json={})
