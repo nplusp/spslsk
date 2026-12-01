@@ -24,6 +24,9 @@ app = FastAPI(title="Spotify → Soulseek Downloader")
 
 class ParseInputRequest(BaseModel):
     text: str
+    # Name of the attached file(s), used as the list name when the input
+    # is not a single playlist/album. Empty for pasted text.
+    name_hint: str = ""
 
 
 class DownloadRequest(BaseModel):
@@ -63,7 +66,7 @@ async def parse_input_endpoint(req: ParseInputRequest):
     exceptions reach the HTTP layer as 5xx.
     """
     try:
-        return parse_input(req.text)
+        return parse_input(req.text, name_hint=req.name_hint)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Parse error: {e}")
 

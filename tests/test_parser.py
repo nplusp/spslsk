@@ -388,6 +388,34 @@ class TestAutoName:
         result = parse_input("")
         assert result["suggested_name"].startswith("Mixed list ")
 
+    def test_name_hint_replaces_mixed_list_fallback(self):
+        result = parse_input("Radiohead - Creep", name_hint="Spotify — нет локально")
+        assert result["suggested_name"] == "Spotify — нет локально"
+
+    def test_name_hint_is_stripped(self):
+        result = parse_input("Radiohead - Creep", name_hint="  My list \n")
+        assert result["suggested_name"] == "My list"
+
+    def test_blank_name_hint_falls_back_to_mixed_list(self):
+        result = parse_input("Radiohead - Creep", name_hint="   ")
+        assert result["suggested_name"].startswith("Mixed list ")
+
+    @patch("app.parser.get_playlist_tracks")
+    def test_single_playlist_name_beats_name_hint(self, mock_playlist):
+        # A file holding just one playlist URL should still be named after
+        # the playlist: Spotify's name is more specific than the file's.
+        mock_playlist.return_value = {
+            "name": "Cozy",
+            "image": "https://img/cozy.jpg",
+            "total": 0,
+            "tracks": [],
+        }
+        result = parse_input(
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            name_hint="exported.txt",
+        )
+        assert result["suggested_name"] == "Cozy"
+
 
 # ---------------------------------------------------------------------------
 # raw_text preservation

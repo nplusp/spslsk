@@ -109,6 +109,11 @@
             cursor: pointer;
         }
         .folder-head:hover { background: #171717; }
+        .drop-active {
+            border-color: #1DB954;
+            border-style: dashed;
+            background: rgba(29, 185, 84, 0.06);
+        }
     </style>
 </head>
 <body class="text-white min-h-screen" x-data="app()" x-cloak>
@@ -161,7 +166,7 @@
             <h1 class="text-3xl font-bold mb-1">
                 <span class="gradient-text">spslsk</span>
             </h1>
-            <p class="text-gray-500 text-xs">Paste Spotify URLs or text tracklists &rarr; Soulseek</p>
+            <p class="text-gray-500 text-xs">Paste Spotify URLs, text tracklists or attach a .txt &rarr; Soulseek</p>
         </div>
 
         <!-- Connection status -->
@@ -178,24 +183,42 @@
                 <div class="card rounded-xl p-5 mb-5">
                     <label class="block text-gray-400 text-xs mb-2">
                         Paste anything: Spotify playlist/album/track URLs, plain text lines, or a mix. One per line.
+                        Or drop / attach a .txt file with one <span class="font-mono">Artist - Title</span> per line.
                     </label>
                     <textarea
                         x-model="inputText"
                         @input="onInputEdit"
+                        @dragover.prevent="if (!downloading) dragOver = true"
+                        @dragleave.prevent="dragOver = false"
+                        @drop.prevent="dragOver = false; if (!downloading) attachFiles($event.dataTransfer.files)"
+                        :class="dragOver && 'drop-active'"
                         rows="5"
                         placeholder="https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M&#10;Radiohead - Karma Police&#10;https://open.spotify.com/track/3WwnmMcnZueBYwnJ76QEli&#10;Miles Davis — So What&#10;https://open.spotify.com/album/1DFixLWuPkv3KT3TnV35m3"
                         class="input-dark w-full rounded-lg px-4 py-2.5 text-sm resize-y font-mono"
                         :disabled="downloading"
                     ></textarea>
-                    <div class="flex items-center gap-3 mt-3">
+                    <div class="flex flex-wrap items-center gap-3 mt-3">
                         <button
-                            class="btn-green rounded-lg px-5 py-2 text-sm"
+                            class="btn-green rounded-lg px-5 py-2 text-sm whitespace-nowrap"
                             :disabled="loading || !inputText.trim() || downloading"
                             @click="parseInput"
                         >
                             <span x-show="!loading">Parse &amp; preview</span>
                             <span x-show="loading" class="pulse">Parsing...</span>
                         </button>
+                        <input type="file" x-ref="fileInput" class="hidden" multiple
+                               accept=".txt,text/plain"
+                               @change="attachFiles($event.target.files); $event.target.value = ''">
+                        <button
+                            class="btn-ghost rounded-lg px-4 py-2 text-sm whitespace-nowrap"
+                            :disabled="downloading"
+                            @click="$refs.fileInput.click()"
+                            title="Load a .txt tracklist (one 'Artist - Title' per line) into the box above"
+                        >Attach .txt</button>
+                        <template x-for="(f, i) in attachedFiles" :key="i">
+                            <span class="path-chip" style="cursor: default"
+                                  x-text="`${f.name} · ${f.lines} lines`"></span>
+                        </template>
                         <p x-show="error" class="text-red-400 text-xs" x-text="error"></p>
                     </div>
                 </div>
@@ -582,6 +605,9 @@
                 inputText: '',
                 parsed: null,           // ParsedInput from /api/parse-input
                 listName: '',           // editable name, pre-filled from parsed.suggested_name
+                attachedFiles: [],      // [{name, lines}] loaded into inputText, shown as chips
+                nameHint: '',           // sent to the parser to replace the "Mixed list" fallback
+                dragOver: false,
                 loading: false,
                 error: '',
 
@@ -750,6 +776,10 @@
                     } else if (item.playlist && item.playlist.url) {
                         this.inputText = item.playlist.url;
                     }
+                    this.attachedFiles = [];
+                    // Re-parsing a text list would otherwise get a fresh
+                    // "Mixed list <now>" name and download into a new folder.
+                    this.nameHint = item.name || '';
                     this.parsed = null;
                     this.error = '';
                     this.status = null;
@@ -813,6 +843,54 @@
                         this.parsed = null;
                         this.status = null;
                     }
+                    if (!this.inputText.trim()) {
+                        this.attachedFiles = [];
+                        this.nameHint = '';
+                    }
+                },
+
+                // Files are read in the browser and appended to the textarea, so
+                // the server sees exactly what a paste would produce and the user
+                // can still fix lines before parsing.
+                async attachFiles(fileList) {
+                    const files = Array.from(fileList || []);
+                    if (!files.length) return;
+                    const MAX_BYTES = 2 * 1024 * 1024;
+                    const chunks = [];
+                    const rejected = [];
+                    for (const file of files) {
+                        if (!/\.txt$/i.test(file.name) && file.type !== 'text/plain') {
+                            rejected.push(`${file.name}: not a .txt file`);
+                            continue;
+                        }
+                        if (file.size > MAX_BYTES) {
+                            rejected.push(`${file.name}: larger than 2 MB`);
+                            continue;
+                        }
+                        const text = (await file.text()).replace(/^\uFEFF/, '');
+                        // A NUL byte means a binary file renamed to .txt; feeding
+                        // it to the parser would only yield garbage rows.
+                        if (text.includes('\u0000')) {
+                            rejected.push(`${file.name}: not a text file`);
+                            continue;
+                        }
+                        const lines = text.split(/\r?\n/).filter(l => l.trim()).length;
+                        if (!lines) {
+                            rejected.push(`${file.name}: empty`);
+                            continue;
+                        }
+                        chunks.push(text.replace(/\s+$/, ''));
+                        this.attachedFiles.push({name: file.name, lines});
+                    }
+                    if (chunks.length) {
+                        const current = this.inputText.replace(/\s+$/, '');
+                        this.inputText = [current, ...chunks].filter(Boolean).join('\n');
+                        this.nameHint = this.attachedFiles
+                            .map(f => f.name.replace(/\.[^.]+$/, ''))
+                            .join(' + ');
+                        this.onInputEdit();
+                    }
+                    this.error = rejected.join('; ');
                 },
 
                 async parseInput() {
@@ -824,7 +902,7 @@
                         const resp = await fetch('/api/parse-input', {
                             method: 'POST',
                             headers: {'Content-Type': 'application/json'},
-                            body: JSON.stringify({text: this.inputText}),
+                            body: JSON.stringify({text: this.inputText, name_hint: this.nameHint}),
                         });
                         if (!resp.ok) {
                             const err = await resp.json().catch(() => ({}));
