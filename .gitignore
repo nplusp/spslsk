@@ -4,9 +4,12 @@ __pycache__/
 *.pyc
 .venv/
 slskd-data/
+slskd-local/
+local-slskd.pid
 docs/solutions/
 docs/plans/
 docs/brainstorms/
 docs/ideation/
 plans/
 .pytest_cache/
+host-helper.pid

@@ -52,6 +52,20 @@ SLSKD_API_KEY=supersecretapikey123change_me
 
 Open **http://localhost:8000** and paste a Spotify playlist URL.
 
+### Alternative: local `slskd` (no Docker for slskd)
+
+If your music library is on an external drive and Docker/OrbStack bind mounts fail during share scans, run `slskd` natively on macOS and keep only the backend in Docker:
+
+```bash
+./start-local-slskd.sh
+```
+
+This script:
+- downloads the latest macOS `slskd` binary into `./slskd-local/`
+- writes a local `slskd.yml` using your `.env` values (`MUSIC_DIR` — one folder or several separated by `;`, `SLSKD_API_KEY`)
+- starts `slskd` on `http://localhost:5030`
+- starts only `backend` in Docker and points it to `http://host.docker.internal:5030`
+
 ## Requirements
 
 - [Docker](https://www.docker.com/products/docker-desktop/) or [OrbStack](https://orbstack.dev/) (recommended for Mac)

@@ -2,14 +2,21 @@ services:
   slskd:
     image: slskd/slskd:latest
     container_name: slskd
+    # Large libraries + virtiofs (OrbStack/Docker Desktop on Mac) hit the
+    # default nofile quickly during share enumeration → "Too many open files in system".
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
     ports:
-      - "5030:5030"
-      - "50300:50300"
+      - '5030:5030'
+      - '50300:50300'
     environment:
       - SLSKD_SLSK_USERNAME=${SLSKD_SLSK_USERNAME}
       - SLSKD_SLSK_PASSWORD=${SLSKD_SLSK_PASSWORD}
       - SLSKD_REMOTE_CONFIGURATION=true
-      - SLSKD_SHARED_DIR=/shared;/music
+      - SLSKD_SHARED_DIR=/music
+      - SLSKD_SHARE_CACHE_WORKERS=2
       # NOTE: the API key is NOT set here via env vars. slskd's .NET config
       # binder silently drops new Dictionary<string, T> entries passed via
       # SLSKD_WEB_AUTHENTICATION__API_KEYS__<NAME>__KEY etc., so backend
@@ -19,20 +26,19 @@ services:
     volumes:
       - ./slskd-data:/app
       - ./downloads:/app/downloads
-      - ./shared:/shared
-      - ${MUSIC_DIR:-./music}:/music
+      - ${MUSIC_DIR}:/music
     restart: unless-stopped
 
   backend:
     build: .
     container_name: spotify-slsk-backend
     ports:
-      - "8000:8000"
+      - '8000:8000'
     environment:
       - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
       - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
       - SLSKD_API_KEY=${SLSKD_API_KEY}
-      - SLSKD_URL=http://slskd:5030
+      - SLSKD_URL=${SLSKD_URL:-http://slskd:5030}
       # Host-side absolute path of ./downloads. The container only knows
       # /app/downloads, which is useless to show a user — the UI displays and
       # copies this instead. start.sh exports it; the default keeps a bare
