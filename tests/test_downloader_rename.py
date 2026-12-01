@@ -449,3 +449,125 @@ class TestDownloadOneTrackIntegration:
         assert manifest["spotify:track:xyz"]["filename"] == "02 - rub.mp3"
         # rglob finds it under peer_folder
         assert _is_already_downloaded("spotify:track:xyz") == "02 - rub.mp3"
+
+
+# ---------------------------------------------------------------------------
+# Unit 3: custom destination outside DOWNLOADS_DIR
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def library(tmp_path):
+    root = tmp_path / "library" / "Music"
+    root.mkdir(parents=True)
+    return root
+
+
+class TestMoveToCustomDestination:
+    def test_moves_into_target_root_instead_of_downloads(self, tmp_downloads, library):
+        peer_dir = tmp_downloads / "peer"
+        peer_dir.mkdir()
+        (peer_dir / "a.mp3").write_bytes(b"x")
+
+        result = _move_to_playlist_folder(
+            "a.mp3", "Playlist", "Artist", "Song", target_root=library
+        )
+
+        assert result == "Artist - Song.mp3"
+        assert (library / "Playlist" / "Artist - Song.mp3").read_bytes() == b"x"
+        assert not (tmp_downloads / "Playlist").exists()
+        # Empty peer folder is still cleaned up in downloads/.
+        assert not peer_dir.exists()
+
+    def test_conflict_in_target_root_leaves_source(self, tmp_downloads, library):
+        peer_dir = tmp_downloads / "peer"
+        peer_dir.mkdir()
+        (peer_dir / "a.mp3").write_bytes(b"new")
+        (library / "Playlist").mkdir()
+        (library / "Playlist" / "Artist - Song.mp3").write_bytes(b"old")
+
+        result = _move_to_playlist_folder(
+            "a.mp3", "Playlist", "Artist", "Song", target_root=library
+        )
+
+        assert result == "a.mp3"
+        assert (peer_dir / "a.mp3").exists()
+        assert (library / "Playlist" / "Artist - Song.mp3").read_bytes() == b"old"
+
+
+@pytest.mark.asyncio
+class TestDownloadToCustomDestination:
+    async def test_manifest_records_full_path_and_dedup_finds_it(
+        self, tmp_downloads, library
+    ):
+        """Dedup used to rglob only DOWNLOADS_DIR, so a file moved to
+        ~/Music would look deleted and be downloaded again on every run."""
+        from app.downloader import _download_one_track, _is_already_downloaded
+
+        peer_dir = tmp_downloads / "peer_folder"
+        peer_dir.mkdir()
+        (peer_dir / "02 - rub.mp3").write_bytes(b"audio")
+        track = _make_track_status()
+        client = MagicMock()
+        client.download_file = AsyncMock(return_value=None)
+
+        await _download_one_track(
+            client, track, playlist_name="My Playlist", target_root=library
+        )
+
+        expected = library / "My Playlist" / track.filename
+        assert expected.is_file()
+        manifest = json.loads((tmp_downloads / ".manifest.json").read_text())
+        assert manifest["spotify:track:xyz"]["path"] == str(expected)
+        assert _is_already_downloaded("spotify:track:xyz") == track.filename
+
+    async def test_conflict_records_no_path_and_falls_back_to_rglob(
+        self, tmp_downloads, library
+    ):
+        from app.downloader import _download_one_track, _is_already_downloaded
+
+        peer_dir = tmp_downloads / "peer_folder"
+        peer_dir.mkdir()
+        (peer_dir / "02 - rub.mp3").write_bytes(b"new")
+        (library / "My Playlist").mkdir()
+        (
+            library / "My Playlist"
+            / "Peaches, Paula Temple - Rub (Paula Temple Remix).mp3"
+        ).write_bytes(b"old")
+        track = _make_track_status()
+        client = MagicMock()
+        client.download_file = AsyncMock(return_value=None)
+
+        await _download_one_track(
+            client, track, playlist_name="My Playlist", target_root=library
+        )
+
+        manifest = json.loads((tmp_downloads / ".manifest.json").read_text())
+        assert "path" not in manifest["spotify:track:xyz"]
+        assert _is_already_downloaded("spotify:track:xyz") == "02 - rub.mp3"
+
+
+class TestIsAlreadyDownloadedWithPath:
+    def test_missing_recorded_path_drops_the_entry(self, tmp_downloads, library):
+        from app.downloader import _is_already_downloaded
+
+        (tmp_downloads / ".manifest.json").write_text(json.dumps({
+            "id1": {
+                "filename": "A - B.mp3",
+                "quality": "MP3 320",
+                "path": str(library / "gone" / "A - B.mp3"),
+            }
+        }))
+
+        assert _is_already_downloaded("id1") is None
+        assert json.loads((tmp_downloads / ".manifest.json").read_text()) == {}
+
+    def test_recorded_path_wins_over_downloads_scan(self, tmp_downloads, library):
+        from app.downloader import _is_already_downloaded
+
+        (library / "A - B.mp3").write_bytes(b"x")
+        (tmp_downloads / ".manifest.json").write_text(json.dumps({
+            "id1": {"filename": "A - B.mp3", "path": str(library / "A - B.mp3")}
+        }))
+
+        assert _is_already_downloaded("id1") == "A - B.mp3"

@@ -248,7 +248,7 @@
                             </div>
                             <div class="flex gap-2 flex-shrink-0">
                                 <button class="btn-green rounded-lg px-3 py-1.5 text-xs"
-                                        @click="openFolderByListName(status.playlist_name)"
+                                        @click="status.destination ? openPath(status.destination) : openFolderByListName(status.playlist_name)"
                                         x-text="helperOk === false ? 'Copy path' : 'Open folder'"
                                         :title="helperOk === false
                                             ? 'Folder helper is not running — the path will be copied instead'
@@ -289,6 +289,32 @@
                                         <span class="text-gray-600" x-text="' · ' + downloadedCount + ' already downloaded'"></span>
                                     </template>
                                 </p>
+                                <!-- Parent folder the list's folder is created in.
+                                     Empty = ./downloads. The backend can only write
+                                     under mounted folders, so it re-validates on start. -->
+                                <div class="flex flex-wrap items-center gap-2 mt-2">
+                                    <label for="dest-root" class="text-gray-500 text-xs flex-shrink-0">Save to</label>
+                                    <input id="dest-root" type="text"
+                                           x-model="destRoot"
+                                           @change="setDest(destRoot)"
+                                           :placeholder="paths.host_downloads"
+                                           :disabled="downloading"
+                                           spellcheck="false"
+                                           class="input-dark rounded-lg px-2 py-1 text-xs font-mono flex-1 min-w-[10rem]">
+                                    <button x-show="helperCanChoose"
+                                            class="btn-ghost rounded-lg px-3 py-1 text-xs whitespace-nowrap"
+                                            :disabled="downloading || choosing"
+                                            @click="chooseDest"
+                                            title="Pick a folder in Finder"
+                                            x-text="choosing ? 'Waiting for Finder…' : 'Choose folder…'"></button>
+                                    <button x-show="destRoot"
+                                            class="btn-ghost rounded-lg px-3 py-1 text-xs whitespace-nowrap"
+                                            :disabled="downloading"
+                                            @click="setDest('')"
+                                            :title="'Save to ' + paths.host_downloads + ' again'"
+                                    >Reset</button>
+                                </div>
+                                <p x-show="destWarning" class="text-yellow-500 text-xs mt-1" x-text="destWarning"></p>
                                 <!-- Destination preview: answers "where will this land?"
                                      BEFORE the download starts, using the sanitized folder
                                      name the backend will actually create. -->
@@ -463,7 +489,7 @@
                                                 &middot; <span x-text="timeAgo(item.ts)"></span>
                                             </p>
                                         </div>
-                                        <a href="#" @click.stop.prevent="openFolderByListName(historyName(item))"
+                                        <a href="#" @click.stop.prevent="openHistoryFolder(item)"
                                            class="text-gray-600 hover:text-green-500 flex-shrink-0 p-1"
                                            :title="helperOk === false
                                                ? 'Copy this folder\'s path'
@@ -633,6 +659,11 @@
                 // false = degrade to copy-path. Tri-state matters: we must not
                 // label the button "Copy path" before we know the helper is down.
                 helperOk: null,
+                helperCanChoose: false,
+                choosing: false,
+                // Host folder the list folder goes into; '' = ./downloads.
+                // Remembered across visits as the default.
+                destRoot: localStorage.getItem('spslsk_dest') || '',
 
                 // --- Sidebar state ---
                 history: [],
@@ -664,15 +695,38 @@
                 // folder (see openFolderByListName -> /api/resolve-folder), so a
                 // drift here can only ever produce a stale preview, never a
                 // wrong file operation.
-                get listNameSanitized() {
-                    const raw = (this.listName || '').replace(/[<>:"/\\|?*\[\]]/g, '');
+                sanitizeName(name) {
+                    const raw = (name || '').replace(/[<>:"/\\|?*\[\]]/g, '');
                     const collapsed = raw.replace(/\s+/g, ' ').trim();
                     return collapsed ? collapsed.slice(0, 100) : 'Unknown';
                 },
 
+                get listNameSanitized() {
+                    return this.sanitizeName(this.listName);
+                },
+
+                get destBase() {
+                    const custom = this.destRoot.trim().replace(/\/+$/, '');
+                    return custom || this.paths.host_downloads.replace(/\/+$/, '');
+                },
+
                 get destinationPath() {
-                    const root = this.paths.host_downloads.replace(/\/+$/, '');
-                    return `${root}/${this.listNameSanitized}`;
+                    return `${this.destBase}/${this.listNameSanitized}`;
+                },
+
+                // Early, display-only version of app/destinations.py::to_container
+                // so a bad folder shows up while typing, not on Start.
+                get destWarning() {
+                    const dest = this.destRoot.trim().replace(/\/+$/, '');
+                    if (!dest) return '';
+                    if (!dest.startsWith('/')) return 'Use a full path starting with /';
+                    const inside = root => !!root && (dest === root || dest.startsWith(root.replace(/\/+$/, '') + '/'));
+                    if (inside(this.paths.host_library)) return '';
+                    if (this.paths.is_host_path_known && inside(this.paths.host_downloads)) return '';
+                    if (!this.paths.host_library) {
+                        return 'Saving outside downloads is off — run ./start.sh (it mounts your home folder)';
+                    }
+                    return `Must be inside ${this.paths.host_library} — only that folder is shared with the app`;
                 },
 
                 // A session that ran to completion (or was stopped) and still has
@@ -682,6 +736,7 @@
                 },
 
                 get finishedPath() {
+                    if (this.status && this.status.destination) return this.status.destination;
                     const root = this.paths.host_downloads.replace(/\/+$/, '');
                     const folder = this.status && this.status.folder;
                     return folder ? `${root}/${folder}` : root;
@@ -780,6 +835,9 @@
                     // Re-parsing a text list would otherwise get a fresh
                     // "Mixed list <now>" name and download into a new folder.
                     this.nameHint = item.name || '';
+                    // Not persisted: reloading an old list should not silently
+                    // change where every future list goes.
+                    if (item.destination !== undefined) this.destRoot = item.destination;
                     this.parsed = null;
                     this.error = '';
                     this.status = null;
@@ -1026,6 +1084,7 @@
                                 tracks: this.parsed.tracks,
                                 name: this.listName || 'Untitled',
                                 raw_text: this.inputText,
+                                destination: this.destRoot.trim(),
                             }),
                         });
                         if (!resp.ok) {
@@ -1038,6 +1097,7 @@
                             name: this.listName || 'Untitled',
                             image: this.parsed.suggested_image || null,
                             total: this.readyCount,
+                            destination: this.destRoot.trim(),
                             ts: Date.now(),
                         });
                         this.startPolling();
@@ -1143,6 +1203,8 @@
                         const resp = await fetch(`${this.paths.helper_url}/health`, {signal: ctl.signal});
                         const data = await resp.json();
                         this.helperOk = !!data.can_open;
+                        // Helpers started before the picker existed omit can_choose.
+                        this.helperCanChoose = !!data.can_choose;
                     } catch {
                         this.helperOk = false;
                     } finally {
@@ -1195,6 +1257,70 @@
                             'Folder helper not reachable — run ./start.sh to enable one-click open',
                             'error',
                         );
+                    }
+                },
+
+                setDest(path) {
+                    this.destRoot = (path || '').trim();
+                    if (this.destRoot) localStorage.setItem('spslsk_dest', this.destRoot);
+                    else localStorage.removeItem('spslsk_dest');
+                },
+
+                async chooseDest() {
+                    this.choosing = true;
+                    try {
+                        const resp = await fetch(`${this.paths.helper_url}/choose-folder`, {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({start: this.destRoot || this.paths.host_library}),
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (data.ok) {
+                            this.setDest(data.path);
+                        } else if (!data.cancelled) {
+                            this.toast('Folder picker failed', 'error', data.error || `Helper returned ${resp.status}`);
+                        }
+                    } catch {
+                        this.helperCanChoose = false;
+                        this.toast('Folder helper not reachable — type the path instead', 'error');
+                    } finally {
+                        this.choosing = false;
+                    }
+                },
+
+                // Absolute host paths (custom destinations). The helper only
+                // reveals folders under downloads or the library root.
+                async openPath(path) {
+                    if (this.helperOk === false) {
+                        await this.copyPath(path);
+                        return;
+                    }
+                    try {
+                        const resp = await fetch(`${this.paths.helper_url}/open-folder`, {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({path}),
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok || data.ok === false) {
+                            throw new Error(data.error || `Helper returned ${resp.status}`);
+                        }
+                        this.helperOk = true;
+                        this.toast('Shown in your file manager', 'success', data.path || path);
+                    } catch (e) {
+                        // fetch rejects with TypeError only when the helper is
+                        // unreachable; a refusal (403) means it is up.
+                        if (e instanceof TypeError) this.helperOk = false;
+                        await this.copyPath(path);
+                        this.toast('Could not open the folder — path copied instead', 'error', e.message);
+                    }
+                },
+
+                async openHistoryFolder(item) {
+                    if (item.destination) {
+                        await this.openPath(`${item.destination.replace(/\/+$/, '')}/${this.sanitizeName(this.historyName(item))}`);
+                    } else {
+                        await this.openFolderByListName(this.historyName(item));
                     }
                 },
 

@@ -208,3 +208,86 @@ class TestRemovedPlaylistEndpoint:
         )
         # 404 (route removed) or 405 (method not allowed because path is gone).
         assert resp.status_code in (404, 405)
+
+
+# ---------------------------------------------------------------------------
+# POST /api/download — destination
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def library_mount(tmp_path, monkeypatch):
+    library = tmp_path / "library"
+    library.mkdir()
+    monkeypatch.setattr("app.destinations.HOST_LIBRARY_DIR", "/Users/me")
+    monkeypatch.setattr("app.destinations.LIBRARY_DIR", library)
+    monkeypatch.setattr("app.destinations.HOST_DOWNLOADS_DIR", "")
+    return library
+
+
+_READY = [{"id": "manual:a", "artist": "A", "title": "T", "state": "ready"}]
+
+
+class TestDownloadDestination:
+    @patch("app.main.asyncio.create_task")
+    @patch("app.main.process_playlist")
+    def test_custom_destination_is_created_and_forwarded(
+        self, mock_process, mock_create_task, library_mount
+    ):
+        resp = client.post("/api/download", json={
+            "tracks": _READY, "name": "Mix", "destination": "/Users/me/Music/New",
+        })
+
+        assert resp.status_code == 200
+        assert (library_mount / "Music" / "New").is_dir()
+        mock_process.assert_called_once_with(
+            _READY, "Mix", destination=library_mount / "Music" / "New"
+        )
+
+    @patch("app.main.asyncio.create_task")
+    @patch("app.main.process_playlist")
+    def test_no_destination_means_downloads(
+        self, mock_process, mock_create_task, library_mount
+    ):
+        resp = client.post("/api/download", json={"tracks": _READY, "name": "Mix"})
+
+        assert resp.status_code == 200
+        mock_process.assert_called_once_with(_READY, "Mix", destination=None)
+
+    @patch("app.main.asyncio.create_task")
+    @patch("app.main.process_playlist")
+    def test_destination_outside_mounts_is_400_and_nothing_starts(
+        self, mock_process, mock_create_task, library_mount
+    ):
+        resp = client.post("/api/download", json={
+            "tracks": _READY, "name": "Mix", "destination": "/etc",
+        })
+
+        assert resp.status_code == 400
+        assert "outside" in resp.json()["detail"]
+        assert not mock_create_task.called
+
+    @patch("app.main.asyncio.create_task")
+    @patch("app.main.process_playlist")
+    def test_unwritable_destination_is_400(
+        self, mock_process, mock_create_task, library_mount
+    ):
+        (library_mount / "file").write_text("not a folder")
+
+        resp = client.post("/api/download", json={
+            "tracks": _READY, "name": "Mix", "destination": "/Users/me/file/sub",
+        })
+
+        assert resp.status_code == 400
+        assert "Cannot create" in resp.json()["detail"]
+        assert not mock_create_task.called
+
+
+class TestPathsLibrary:
+    def test_reports_library_root(self, library_mount):
+        data = client.get("/api/paths").json()
+        assert data["host_library"] == "/Users/me"
+
+    def test_library_empty_when_not_mounted(self, monkeypatch):
+        monkeypatch.setattr("app.destinations.HOST_LIBRARY_DIR", "")
+        assert client.get("/api/paths").json()["host_library"] == ""

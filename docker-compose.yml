@@ -38,9 +38,14 @@ services:
       # copies this instead. start.sh exports it; the default keeps a bare
       # `docker compose up` working with a relative-but-honest path.
       - HOST_DOWNLOADS_DIR=${HOST_DOWNLOADS_DIR:-}
+      # Host folder mounted at /library: the UI may save anywhere under it.
+      # start.sh defaults it to $HOME. Unset, the mount below falls back to
+      # ./downloads and the backend accepts no custom destinations.
+      - HOST_LIBRARY_DIR=${HOST_LIBRARY_DIR:-}
     volumes:
       - ./downloads:/app/downloads
       - ./app:/app/app
+      - ${HOST_LIBRARY_DIR:-./downloads}:/library
     depends_on:
       - slskd
     restart: unless-stopped
